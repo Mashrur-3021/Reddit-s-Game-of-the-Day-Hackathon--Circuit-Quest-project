@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "../dist/types/engine",
+    "tsBuildInfoFile": "../dist/types/engine/tsconfig.tsbuildinfo",
+    "rootDir": "../src/engine",
+    "types": ["node"],
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["../src/engine/**/*"],
+  "exclude": []
+}
