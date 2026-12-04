@@ -14,6 +14,7 @@ export const CIRCUIT_COLORS = {
   surface: token(0x111c33, '#111c33'),
   surfaceHover: token(0x162544, '#162544'),
   surfaceMuted: token(0x0f172a, '#0f172a'),
+  surfaceLocked: token(0x0d1526, '#0d1526'),
   border: token(0x1e293b, '#1e293b'),
   borderStrong: token(0x334155, '#334155'),
   gridDot: token(0x1e293b, '#1e293b'),
@@ -29,16 +30,18 @@ export const CIRCUIT_COLORS = {
   signalHighGlow: token(0x10b981, '#10b981'),
   signalLow: token(0x475569, '#475569'),
   signalUnresolved: token(0x334155, '#334155'),
-  wireSelected: token(0x38bdf8, '#38bdf8'),
+  wireSelected: token(0xfbbf24, '#fbbf24'),
   wireEditable: token(0xfbbf24, '#fbbf24'),
+  wireValidSnap: token(0x34d399, '#34d399'),
   wireInvalid: token(0xf87171, '#f87171'),
 
   // Nodes & ports
   inputActive: token(0x34d399, '#34d399'),
   inputInactive: token(0x334155, '#334155'),
   gateFill: token(0x13203b, '#13203b'),
+  gateLockedFill: token(0x0e172a, '#0e172a'),
   gateStroke: token(0x38bdf8, '#38bdf8'),
-  gateEditableStroke: token(0xfbbf24, '#fbbf24'),
+  gateEditableStroke: token(0x38bdf8, '#38bdf8'),
   outputActive: token(0x34d399, '#34d399'),
   outputInactive: token(0x1e293b, '#1e293b'),
   portFill: token(0x0f172a, '#0f172a'),
@@ -49,6 +52,7 @@ export const CIRCUIT_COLORS = {
   // Mechanic & semantic accents
   accentSwitch: token(0x34d399, '#34d399'),
   accentGate: token(0x38bdf8, '#38bdf8'),
+  accentWire: token(0xfbbf24, '#fbbf24'),
   accentConnection: token(0xfbbf24, '#fbbf24'),
   success: token(0x22c55e, '#22c55e'),
   warning: token(0xf59e0b, '#f59e0b'),
@@ -86,8 +90,6 @@ export type CircuitTextStyles = {
   readonly hudTitle: Types.GameObjects.Text.TextStyle;
   readonly hudSubtitle: Types.GameObjects.Text.TextStyle;
   readonly hudBadge: Types.GameObjects.Text.TextStyle;
-  readonly truthTableHeader: Types.GameObjects.Text.TextStyle;
-  readonly truthTableCell: Types.GameObjects.Text.TextStyle;
   readonly button: Types.GameObjects.Text.TextStyle;
 };
 
@@ -131,17 +133,6 @@ export const CIRCUIT_TEXT_STYLES: CircuitTextStyles = {
     fontStyle: 'bold',
     color: CIRCUIT_COLORS.accentGate.hex,
   },
-  truthTableHeader: {
-    fontFamily: CIRCUIT_FONT_FAMILIES.mono,
-    fontSize: `${CIRCUIT_FONT_SIZES.xs}px`,
-    fontStyle: 'bold',
-    color: CIRCUIT_COLORS.textSecondary.hex,
-  },
-  truthTableCell: {
-    fontFamily: CIRCUIT_FONT_FAMILIES.mono,
-    fontSize: `${CIRCUIT_FONT_SIZES.sm}px`,
-    color: CIRCUIT_COLORS.textPrimary.hex,
-  },
   button: {
     fontFamily: CIRCUIT_FONT_FAMILIES.sans,
     fontSize: `${CIRCUIT_FONT_SIZES.sm}px`,
@@ -158,36 +149,36 @@ export const CIRCUIT_TYPOGRAPHY = {
 
 export const CIRCUIT_SIZING = {
   node: {
-    inputWidth: 88,
-    inputHeight: 48,
-    gateWidth: 96,
-    gateHeight: 56,
-    outputWidth: 96,
-    outputHeight: 52,
+    inputWidth: 112,
+    inputHeight: 54,
+    gateWidth: 116,
+    gateHeight: 64,
+    outputWidth: 136,
+    outputHeight: 74,
     cornerRadius: 10,
     strokeWidth: 2,
     strokeWidthActive: 3,
   },
   port: {
-    radius: 6,
-    hitRadius: 16,
+    radius: 7,
+    hitRadius: 22,
     strokeWidth: 2,
-    spacing: 22,
+    spacing: 26,
   },
   wire: {
-    width: 3,
-    widthActive: 4,
-    widthHover: 5,
-    glowWidth: 10,
+    width: 3.5,
+    widthActive: 4.5,
+    widthHover: 6,
+    glowWidth: 12,
     glowAlpha: 0.25,
-    hitWidth: 14,
-    stubLength: 18,
+    hitWidth: 20,
+    stubLength: 20,
     cornerRadius: 8,
   },
   layout: {
-    layerGapX: 190,
-    nodeGapY: 92,
-    boardPadding: 48,
+    layerGapX: 205,
+    nodeGapY: 96,
+    boardPadding: 54,
     gridSpacing: 24,
     hudTopHeight: 72,
     hudBottomHeight: 96,

@@ -201,6 +201,9 @@ void test("layoutCircuit centers positions and computes padded bounds", () => {
   const outNode = layout.nodes.get("out");
   assert.ok(inNode);
   assert.ok(outNode);
+  assert.equal(inNode.node.id, "in");
+  assert.equal(outNode.node.id, "out");
+  assert.equal(layout.connections.get("c1")?.connection.id, "c1");
 
   assert.equal(inNode.x, 300);
   assert.equal(inNode.y, 300);

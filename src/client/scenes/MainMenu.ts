@@ -1,84 +1,23 @@
-import { GameObjects, Scene } from 'phaser';
-import {
-  DEFAULT_INPUT_COUNT,
-  MAX_TABLE_INPUTS,
-  generatePuzzle,
-  getPuzzleById,
-  listPuzzles,
-} from '../../puzzles/PuzzleRegistry';
-import type { PuzzleInfo } from '../../puzzles/PuzzleRegistry';
-import { PuzzleType } from '../../puzzles/types';
+import { GameObjects, Scene, Time } from 'phaser';
+import { createDailySession } from '../../client/daily/dailyMission';
+import { loadCompletion } from '../../client/persistence/completionStorage';
 import type { Puzzle } from '../../puzzles/types';
-
-export type GameSceneData = {
-  puzzle: Puzzle;
-};
-
-type MechanicMeta = {
-  label: string;
-  subtitle: string;
-  accentHex: string;
-  accentNum: number;
-};
-
-const MECHANIC_META: Record<PuzzleType, MechanicMeta> = {
-  [PuzzleType.SWITCH]: {
-    label: 'SWITCH',
-    subtitle: 'Flip inputs',
-    accentHex: '#34d399',
-    accentNum: 0x34d399,
-  },
-  [PuzzleType.GATE]: {
-    label: 'GATE',
-    subtitle: 'Fix logic gates',
-    accentHex: '#38bdf8',
-    accentNum: 0x38bdf8,
-  },
-  [PuzzleType.CONNECTION]: {
-    label: 'CONNECTION',
-    subtitle: 'Rewire inputs',
-    accentHex: '#fbbf24',
-    accentNum: 0xfbbf24,
-  },
-};
-
-const PUZZLE_TYPES: readonly PuzzleType[] = [
-  PuzzleType.SWITCH,
-  PuzzleType.GATE,
-  PuzzleType.CONNECTION,
-];
-
-const MIN_INPUTS = 2;
-const MAX_SWITCH_INPUTS = 5;
-const INPUT_CHOICES: readonly number[] = [2, 3, 4, 5];
-
-function getDailySeed(): number {
-  const now = new Date();
-  const year = now.getFullYear();
-  const month = String(now.getMonth() + 1).padStart(2, '0');
-  const day = String(now.getDate()).padStart(2, '0');
-  return Number(`${year}${month}${day}`);
-}
 
 export class MainMenu extends Scene {
   private bgGraphics: GameObjects.Graphics | null = null;
   private uiRoot: GameObjects.Container | null = null;
-  private errorText: GameObjects.Text | null = null;
-  private seedValueText: GameObjects.Text | null = null;
+  private logoImage: GameObjects.Image | null = null;
+  private playButton: GameObjects.Container | null = null;
+  private playButtonBg: GameObjects.Rectangle | null = null;
+  private playButtonText: GameObjects.Text | null = null;
+  private completionPanel: GameObjects.Container | null = null;
+  private countdownText: GameObjects.Text | null = null;
+  private countdownEvent: Time.TimerEvent | null = null;
   private resizeHandler: (() => void) | null = null;
 
-  private selectedType: PuzzleType = PuzzleType.GATE;
-  private inputCount: number = DEFAULT_INPUT_COUNT;
-  private seed: number = getDailySeed();
-
-  private typeButtons: Map<
-    PuzzleType,
-    { bg: GameObjects.Rectangle; label: GameObjects.Text }
-  > = new Map();
-  private inputButtons: Map<
-    number,
-    { bg: GameObjects.Rectangle; label: GameObjects.Text }
-  > = new Map();
+  private dailyPuzzle: Puzzle | null = null;
+  private dailyDateKey: string | null = null;
+  private isCompleted: boolean = false;
 
   constructor() {
     super('MainMenu');
@@ -87,22 +26,26 @@ export class MainMenu extends Scene {
   init(): void {
     this.bgGraphics = null;
     this.uiRoot = null;
-    this.errorText = null;
-    this.seedValueText = null;
+    this.logoImage = null;
+    this.playButton = null;
+    this.playButtonBg = null;
+    this.playButtonText = null;
+    this.completionPanel = null;
+    this.countdownText = null;
+    this.countdownEvent = null;
     this.resizeHandler = null;
-    this.typeButtons.clear();
-    this.inputButtons.clear();
+    this.dailyPuzzle = null;
+    this.dailyDateKey = null;
+    this.isCompleted = false;
   }
 
   create(): void {
     this.bgGraphics = this.add.graphics();
     this.uiRoot = this.add.container(0, 0);
 
-    this.buildHeader(this.uiRoot);
-    this.buildCuratedSection(this.uiRoot);
-    this.buildGeneratorSection(this.uiRoot);
+    this.loadDailySession();
+    this.buildUI();
 
-    this.refreshControlStates();
     this.refreshLayout();
 
     this.resizeHandler = () => this.refreshLayout();
@@ -112,407 +55,251 @@ export class MainMenu extends Scene {
         this.scale.off('resize', this.resizeHandler);
         this.resizeHandler = null;
       }
+      if (this.countdownEvent) {
+        this.countdownEvent.remove();
+        this.countdownEvent = null;
+      }
     });
   }
 
-  private maxInputsFor(type: PuzzleType): number {
-    return type === PuzzleType.SWITCH ? MAX_SWITCH_INPUTS : MAX_TABLE_INPUTS;
-  }
+  private loadDailySession(): void {
+    const session = createDailySession();
+    this.dailyPuzzle = session.puzzle;
+    this.dailyDateKey = session.dateKey;
 
-  private startPuzzle(puzzle: Puzzle): void {
-    const data: GameSceneData = { puzzle };
-    this.scene.start('Game', data);
-  }
-
-  private setError(message: string): void {
-    if (this.errorText) {
-      this.errorText.setText(message);
+    if (this.dailyPuzzle) {
+      const completion = loadCompletion(this.dailyPuzzle);
+      this.isCompleted = completion !== null;
     }
   }
 
-  private buildHeader(root: GameObjects.Container): void {
-    const title = this.add
-      .text(0, -280, 'CIRCUIT QUEST', {
-        fontFamily: 'Arial Black, sans-serif',
-        fontSize: '42px',
-        color: '#f8fafc',
-        stroke: '#0ea5e9',
-        strokeThickness: 3,
-      })
-      .setOrigin(0.5);
+  private buildUI(): void {
+    if (!this.uiRoot) return;
 
-    const subtitle = this.add
-      .text(0, -238, 'Select a curated puzzle or generate a seeded circuit', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '16px',
-        color: '#94a3b8',
-      })
-      .setOrigin(0.5);
-
-    root.add([title, subtitle]);
+    this.buildBackground();
+    this.buildLogo();
+    
+    if (this.isCompleted) {
+      this.buildCompletionPanel();
+      this.startCountdown();
+    } else {
+      this.buildPlayButton();
+    }
   }
 
-  private buildCuratedSection(root: GameObjects.Container): void {
-    const sectionLabel = this.add
-      .text(-330, -196, 'CURATED PUZZLES', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#38bdf8',
-      })
-      .setOrigin(0, 0.5);
-    root.add(sectionLabel);
-
-    const puzzles = listPuzzles();
-    const cardWidth = 208;
-    const cardHeight = 112;
-    const gap = 18;
-    const totalWidth = puzzles.length * cardWidth + (puzzles.length - 1) * gap;
-    const startX = -totalWidth / 2 + cardWidth / 2;
-    const cardY = -124;
-
-    puzzles.forEach((info, index) => {
-      const cardX = startX + index * (cardWidth + gap);
-      const card = this.createCuratedCard(cardX, cardY, cardWidth, cardHeight, info);
-      root.add(card);
-    });
+  private buildBackground(): void {
+    if (!this.bgGraphics || !this.uiRoot) return;
+    
+    const { width, height } = this.scale;
+    this.drawCircuitBackground(width, height);
   }
 
-  private createCuratedCard(
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-    info: PuzzleInfo,
-  ): GameObjects.Container {
-    const meta = MECHANIC_META[info.type];
-    const container = this.add.container(x, y);
+  private buildLogo(): void {
+    if (!this.uiRoot) return;
 
-    const bg = this.add
-      .rectangle(0, 0, width, height, 0x111c33, 0.95)
-      .setStrokeStyle(1.5, 0x1e293b)
-      .setInteractive({ useHandCursor: true });
+    const logoY = -180;
 
-    const topBar = this.add.rectangle(0, -height / 2 + 2, width - 2, 4, meta.accentNum);
-
-    const badge = this.add
-      .text(-width / 2 + 14, -height / 2 + 22, meta.label, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '11px',
-        fontStyle: 'bold',
-        color: meta.accentHex,
-      })
-      .setOrigin(0, 0.5);
-
-    const title = this.add
-      .text(-width / 2 + 14, -2, info.title, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '17px',
-        fontStyle: 'bold',
-        color: '#f1f5f9',
-      })
-      .setOrigin(0, 0.5);
-
-    const details = this.add
-      .text(-width / 2 + 14, 28, `${info.inputCount} inputs  •  ${meta.subtitle}`, {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '12px',
-        color: '#94a3b8',
-      })
-      .setOrigin(0, 0.5);
-
-    bg.on('pointerover', () => {
-      bg.setFillStyle(0x162544, 1);
-      bg.setStrokeStyle(2, meta.accentNum);
-    });
-    bg.on('pointerout', () => {
-      bg.setFillStyle(0x111c33, 0.95);
-      bg.setStrokeStyle(1.5, 0x1e293b);
-    });
-    bg.on('pointerdown', () => {
-      const puzzle = getPuzzleById(info.id);
-      if (!puzzle) {
-        this.setError(`Curated puzzle "${info.id}" could not be loaded.`);
-        return;
+    this.logoImage = this.add.image(0, logoY, 'logo');
+    this.logoImage.setOrigin(0.5);
+    
+    const maxLogoWidth = 480;
+    const maxLogoHeight = 200;
+    const texture = this.textures.get('logo');
+    if (texture && texture.getSourceImage()) {
+      const source = texture.getSourceImage() as HTMLImageElement;
+      const aspectRatio = source.width / source.height;
+      let displayWidth = maxLogoWidth;
+      let displayHeight = displayWidth / aspectRatio;
+      if (displayHeight > maxLogoHeight) {
+        displayHeight = maxLogoHeight;
+        displayWidth = displayHeight * aspectRatio;
       }
-      this.startPuzzle(puzzle);
-    });
+      this.logoImage.setDisplaySize(displayWidth, displayHeight);
+    }
 
-    container.add([bg, topBar, badge, title, details]);
-    return container;
+    this.uiRoot.add(this.logoImage);
   }
 
-  private buildGeneratorSection(root: GameObjects.Container): void {
-    const panelWidth = 660;
-    const panelHeight = 328;
-    const panelY = 122;
+  private buildPlayButton(): void {
+    if (!this.uiRoot) return;
 
-    const panelBg = this.add
-      .rectangle(0, panelY, panelWidth, panelHeight, 0x0f172a, 0.96)
-      .setStrokeStyle(1.5, 0x1e293b);
+    const buttonY = 60;
+    const buttonWidth = 360;
+    const buttonHeight = 56;
 
-    const sectionLabel = this.add
-      .text(-304, panelY - 138, 'CUSTOM / SEEDED GENERATOR', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#38bdf8',
-      })
-      .setOrigin(0, 0.5);
+    this.playButton = this.add.container(0, buttonY);
 
-    root.add([panelBg, sectionLabel]);
-
-    // Row 1: Mechanic type
-    const typeRowY = panelY - 90;
-    const typeLabel = this.add
-      .text(-304, typeRowY, 'MECHANIC', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#94a3b8',
-      })
-      .setOrigin(0, 0.5);
-    root.add(typeLabel);
-
-    PUZZLE_TYPES.forEach((type, idx) => {
-      const btnX = -104 + idx * 144;
-      const btnWidth = 132;
-      const btnHeight = 38;
-      const bg = this.add
-        .rectangle(btnX, typeRowY, btnWidth, btnHeight, 0x1e293b)
-        .setStrokeStyle(1.5, 0x334155)
-        .setInteractive({ useHandCursor: true });
-
-      const label = this.add
-        .text(btnX, typeRowY, MECHANIC_META[type].label, {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: '13px',
-          fontStyle: 'bold',
-          color: '#cbd5e1',
-        })
-        .setOrigin(0.5);
-
-      bg.on('pointerdown', () => {
-        this.selectedType = type;
-        const maxInputs = this.maxInputsFor(type);
-        if (this.inputCount > maxInputs) {
-          this.inputCount = maxInputs;
-        }
-        this.setError('');
-        this.refreshControlStates();
-      });
-
-      this.typeButtons.set(type, { bg, label });
-      root.add([bg, label]);
-    });
-
-    // Row 2: Input count
-    const inputRowY = panelY - 32;
-    const inputLabel = this.add
-      .text(-304, inputRowY, 'INPUTS', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#94a3b8',
-      })
-      .setOrigin(0, 0.5);
-    root.add(inputLabel);
-
-    INPUT_CHOICES.forEach((count, idx) => {
-      const btnX = -142 + idx * 62;
-      const bg = this.add
-        .rectangle(btnX, inputRowY, 50, 36, 0x1e293b)
-        .setStrokeStyle(1.5, 0x334155)
-        .setInteractive({ useHandCursor: true });
-
-      const label = this.add
-        .text(btnX, inputRowY, String(count), {
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-          fontSize: '15px',
-          fontStyle: 'bold',
-          color: '#cbd5e1',
-        })
-        .setOrigin(0.5);
-
-      bg.on('pointerdown', () => {
-        if (count < MIN_INPUTS || count > this.maxInputsFor(this.selectedType)) {
-          return;
-        }
-        this.inputCount = count;
-        this.setError('');
-        this.refreshControlStates();
-      });
-
-      this.inputButtons.set(count, { bg, label });
-      root.add([bg, label]);
-    });
-
-    const inputHint = this.add
-      .text(104, inputRowY, '(SWITCH: 2–5, Table: 2–4)', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '12px',
-        color: '#64748b',
-      })
-      .setOrigin(0, 0.5);
-    root.add(inputHint);
-
-    // Row 3: Seed selection
-    const seedRowY = panelY + 28;
-    const seedLabel = this.add
-      .text(-304, seedRowY, 'SEED', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        fontStyle: 'bold',
-        color: '#94a3b8',
-      })
-      .setOrigin(0, 0.5);
-    root.add(seedLabel);
-
-    const seedBox = this.add
-      .rectangle(-42, seedRowY, 134, 36, 0x0b1120)
-      .setStrokeStyle(1.5, 0x334155);
-
-    this.seedValueText = this.add
-      .text(-42, seedRowY, String(this.seed), {
-        fontFamily: 'monospace',
-        fontSize: '16px',
-        fontStyle: 'bold',
-        color: '#f8fafc',
-      })
-      .setOrigin(0.5);
-    root.add([seedBox, this.seedValueText]);
-
-    this.createSmallButton(root, -158, seedRowY, 40, '-10', () => this.adjustSeed(-10));
-    this.createSmallButton(root, -124, seedRowY, 34, '-1', () => this.adjustSeed(-1));
-    this.createSmallButton(root, 40, seedRowY, 34, '+1', () => this.adjustSeed(1));
-    this.createSmallButton(root, 78, seedRowY, 40, '+10', () => this.adjustSeed(10));
-    this.createSmallButton(root, 152, seedRowY, 82, 'Random', () => {
-      this.seed = Math.floor(100000 + Math.random() * 899999);
-      this.setError('');
-      this.refreshControlStates();
-    });
-    this.createSmallButton(root, 240, seedRowY, 70, 'Daily', () => {
-      this.seed = getDailySeed();
-      this.setError('');
-      this.refreshControlStates();
-    });
-
-    // Error feedback
-    this.errorText = this.add
-      .text(0, panelY + 72, '', {
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '13px',
-        color: '#f87171',
-      })
-      .setOrigin(0.5);
-    root.add(this.errorText);
-
-    // Generate & Play CTA
-    const playY = panelY + 116;
-    const playBg = this.add
-      .rectangle(0, playY, 280, 46, 0x0284c7)
+    this.playButtonBg = this.add
+      .rectangle(0, 0, buttonWidth, buttonHeight, 0x0284c7)
       .setStrokeStyle(2, 0x38bdf8)
       .setInteractive({ useHandCursor: true });
 
-    const playLabel = this.add
-      .text(0, playY, 'GENERATE & PLAY', {
+    this.playButtonText = this.add
+      .text(0, 0, 'Play Today\'s Challenge', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
-        fontSize: '16px',
+        fontSize: '18px',
         fontStyle: 'bold',
         color: '#ffffff',
       })
       .setOrigin(0.5);
 
-    playBg.on('pointerover', () => playBg.setFillStyle(0x0369a1));
-    playBg.on('pointerout', () => playBg.setFillStyle(0x0284c7));
-    playBg.on('pointerdown', () => this.handleGenerateAndPlay());
+    this.playButtonBg.on('pointerover', () => {
+      this.playButtonBg?.setFillStyle(0x0369a1);
+    });
+    this.playButtonBg.on('pointerout', () => {
+      this.playButtonBg?.setFillStyle(0x0284c7);
+    });
+    this.playButtonBg.on('pointerdown', () => {
+      this.playButtonBg?.setFillStyle(0x075985);
+    });
+    this.playButtonBg.on('pointerup', () => {
+      this.playButtonBg?.setFillStyle(0x0369a1);
+      this.handlePlayClick();
+    });
 
-    root.add([playBg, playLabel]);
+    this.playButton.add([this.playButtonBg, this.playButtonText]);
+    this.uiRoot.add(this.playButton);
   }
 
-  private createSmallButton(
-    root: GameObjects.Container,
-    x: number,
-    y: number,
-    width: number,
-    text: string,
-    onClick: () => void,
-  ): void {
-    const bg = this.add
-      .rectangle(x, y, width, 34, 0x1e293b)
-      .setStrokeStyle(1.5, 0x334155)
-      .setInteractive({ useHandCursor: true });
+  private buildCompletionPanel(): void {
+    if (!this.uiRoot) return;
 
-    const label = this.add
-      .text(x, y, text, {
+    this.completionPanel = this.add.container(0, 60);
+
+    const panelWidth = 440;
+    const panelHeight = 280;
+
+    const panelBg = this.add
+      .rectangle(0, 0, panelWidth, panelHeight, 0x0f172a, 0.96)
+      .setStrokeStyle(2, 0x1e293b);
+
+    const topAccent = this.add.rectangle(0, -panelHeight / 2 + 3, panelWidth - 2, 6, 0x10b981);
+
+    const badgeBg = this.add
+      .rectangle(0, -100, 200, 32, 0x064e3b, 0.85)
+      .setStrokeStyle(1, 0x10b981);
+
+    const badgeText = this.add
+      .text(0, -100, 'CIRCUIT COMPLETE', {
         fontFamily: 'system-ui, -apple-system, sans-serif',
         fontSize: '13px',
         fontStyle: 'bold',
-        color: '#e2e8f0',
+        color: '#34d399',
       })
       .setOrigin(0.5);
 
-    bg.on('pointerover', () => {
-      bg.setFillStyle(0x334155);
-      bg.setStrokeStyle(1.5, 0x38bdf8);
+    const heading = this.add
+      .text(0, -40, 'PUZZLE SOLVED!', {
+        fontFamily: 'Arial Black, sans-serif',
+        fontSize: '32px',
+        color: '#f8fafc',
+        stroke: '#10b981',
+        strokeThickness: 2,
+      })
+      .setOrigin(0.5);
+
+    const subText = this.add
+      .text(0, 16, 'Today\'s challenge is complete', {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '16px',
+        color: '#94a3b8',
+      })
+      .setOrigin(0.5);
+
+    this.countdownText = this.add
+      .text(0, 60, 'Next challenge in 00:00:00', {
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+        fontSize: '28px',
+        fontStyle: 'bold',
+        color: '#38bdf8',
+      })
+      .setOrigin(0.5);
+
+    const menuButton = this.createActionButton(0, 120, 280, 44, 'MAIN MENU', 0x1e293b, 0x334155, 0x475569, () => {
+      this.scene.start('MainMenu');
     });
-    bg.on('pointerout', () => {
-      bg.setFillStyle(0x1e293b);
-      bg.setStrokeStyle(1.5, 0x334155);
-    });
+
+    this.completionPanel.add([panelBg, topAccent, badgeBg, badgeText, heading, subText, this.countdownText, menuButton]);
+    this.uiRoot.add(this.completionPanel);
+  }
+
+  private createActionButton(
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    text: string,
+    fillColor: number,
+    hoverColor: number,
+    strokeColor: number,
+    onClick: () => void,
+  ): GameObjects.Container {
+    const container = this.add.container(x, y);
+
+    const bg = this.add
+      .rectangle(0, 0, width, height, fillColor)
+      .setStrokeStyle(1.5, strokeColor)
+      .setInteractive({ useHandCursor: true });
+
+    const label = this.add
+      .text(0, 0, text, {
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color: '#ffffff',
+      })
+      .setOrigin(0.5);
+
+    bg.on('pointerover', () => bg.setFillStyle(hoverColor));
+    bg.on('pointerout', () => bg.setFillStyle(fillColor));
     bg.on('pointerdown', onClick);
 
-    root.add([bg, label]);
+    container.add([bg, label]);
+    return container;
   }
 
-  private adjustSeed(delta: number): void {
-    this.seed = Math.max(1, this.seed + delta);
-    this.setError('');
-    this.refreshControlStates();
+  private handlePlayClick(): void {
+    if (!this.dailyPuzzle || !this.dailyDateKey) return;
+
+    const data: GameSceneData = {
+      puzzle: this.dailyPuzzle,
+      isDaily: true,
+      dateKey: this.dailyDateKey,
+    };
+    this.scene.start('Game', data);
   }
 
-  private handleGenerateAndPlay(): void {
-    const result = generatePuzzle(this.selectedType, this.seed, {
-      inputCount: this.inputCount,
+  private startCountdown(): void {
+    this.updateCountdown();
+    this.countdownEvent = this.time.addEvent({
+      delay: 1000,
+      loop: true,
+      callback: () => this.updateCountdown(),
     });
-    if (!result.ok) {
-      this.setError(result.errors[0] ?? 'Failed to generate puzzle.');
+  }
+
+  private updateCountdown(): void {
+    if (!this.countdownText) return;
+
+    const now = new Date();
+    const nextMidnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0));
+    const diffMs = nextMidnight.getTime() - now.getTime();
+
+    if (diffMs <= 0) {
+      if (this.countdownEvent) {
+        this.countdownEvent.remove();
+        this.countdownEvent = null;
+      }
+      this.scene.start('MainMenu');
       return;
     }
-    this.startPuzzle(result.puzzle);
-  }
 
-  private refreshControlStates(): void {
-    for (const [type, btn] of this.typeButtons.entries()) {
-      const selected = type === this.selectedType;
-      const meta = MECHANIC_META[type];
-      btn.bg.setFillStyle(selected ? 0x162544 : 0x1e293b);
-      btn.bg.setStrokeStyle(selected ? 2 : 1.5, selected ? meta.accentNum : 0x334155);
-      btn.label.setColor(selected ? meta.accentHex : '#cbd5e1');
-    }
+    const hours = Math.floor(diffMs / (1000 * 60 * 60));
+    const minutes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((diffMs % (1000 * 60)) / 1000);
 
-    const maxInputs = this.maxInputsFor(this.selectedType);
-    for (const [count, btn] of this.inputButtons.entries()) {
-      const enabled = count <= maxInputs;
-      const selected = count === this.inputCount;
-      if (!enabled) {
-        btn.bg.setFillStyle(0x0f172a);
-        btn.bg.setStrokeStyle(1, 0x1e293b);
-        btn.label.setColor('#475569');
-      } else if (selected) {
-        btn.bg.setFillStyle(0x162544);
-        btn.bg.setStrokeStyle(2, 0x38bdf8);
-        btn.label.setColor('#38bdf8');
-      } else {
-        btn.bg.setFillStyle(0x1e293b);
-        btn.bg.setStrokeStyle(1.5, 0x334155);
-        btn.label.setColor('#cbd5e1');
-      }
-    }
-
-    if (this.seedValueText) {
-      this.seedValueText.setText(String(this.seed));
-    }
+    const formatted = `${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+    this.countdownText.setText(`Next challenge in ${formatted}`);
   }
 
   private drawCircuitBackground(width: number, height: number): void {
@@ -533,7 +320,6 @@ export class MainMenu extends Scene {
       g.lineBetween(0, y, width, y);
     }
 
-    // Subtle decorative PCB traces in corners
     g.lineStyle(2, 0x0ea5e9, 0.16);
     g.lineBetween(0, 80, 120, 80);
     g.lineBetween(120, 80, 160, 120);
@@ -557,3 +343,9 @@ export class MainMenu extends Scene {
     }
   }
 }
+
+export type GameSceneData = {
+  puzzle: Puzzle;
+  isDaily?: boolean;
+  dateKey?: string | null;
+};

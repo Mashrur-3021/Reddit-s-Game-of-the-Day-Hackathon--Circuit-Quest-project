@@ -24,14 +24,17 @@ function buildAdjacency(circuit: Circuit): {
   const outgoing = new Map<NodeId, NodeId[]>();
 
   for (const node of circuit.nodes) {
-    indegree.set(node.id, 0);
-    outgoing.set(node.id, []);
+    if (!indegree.has(node.id)) {
+      indegree.set(node.id, 0);
+      outgoing.set(node.id, []);
+    }
   }
 
   for (const connection of circuit.connections) {
-    outgoing.get(connection.from)?.push(connection.to);
+    const destinations = outgoing.get(connection.from);
     const current = indegree.get(connection.to);
-    if (current !== undefined) {
+    if (destinations !== undefined && current !== undefined) {
+      destinations.push(connection.to);
       indegree.set(connection.to, current + 1);
     }
   }
@@ -50,8 +53,11 @@ export function topologicalOrder(circuit: Circuit): NodeId[] {
   }
 
   const order: NodeId[] = [];
-  while (queue.length > 0) {
-    const id = queue.shift() as NodeId;
+  for (let queueIndex = 0; queueIndex < queue.length; queueIndex += 1) {
+    const id = queue[queueIndex];
+    if (id === undefined) {
+      continue;
+    }
     order.push(id);
     for (const next of outgoing.get(id) ?? []) {
       const degree = (indegree.get(next) ?? 0) - 1;
@@ -68,24 +74,33 @@ export function topologicalOrder(circuit: Circuit): NodeId[] {
 export function detectCycle(circuit: Circuit): NodeId[] | null {
   const outgoing = new Map<NodeId, NodeId[]>();
   for (const node of circuit.nodes) {
-    outgoing.set(node.id, []);
+    if (!outgoing.has(node.id)) {
+      outgoing.set(node.id, []);
+    }
   }
   for (const connection of circuit.connections) {
-    outgoing.get(connection.from)?.push(connection.to);
+    const destinations = outgoing.get(connection.from);
+    if (destinations !== undefined && outgoing.has(connection.to)) {
+      destinations.push(connection.to);
+    }
   }
 
   const state = new Map<NodeId, "visiting" | "visited">();
   const stack: NodeId[] = [];
+  const stackIndex = new Map<NodeId, number>();
 
   const visit = (id: NodeId): NodeId[] | null => {
     state.set(id, "visiting");
+    stackIndex.set(id, stack.length);
     stack.push(id);
 
     for (const next of outgoing.get(id) ?? []) {
       const nextState = state.get(next);
       if (nextState === "visiting") {
-        const start = stack.indexOf(next);
-        return stack.slice(start);
+        const start = stackIndex.get(next);
+        if (start !== undefined) {
+          return [...stack.slice(start), next];
+        }
       }
       if (nextState === undefined) {
         const found = visit(next);
@@ -96,6 +111,7 @@ export function detectCycle(circuit: Circuit): NodeId[] | null {
     }
 
     stack.pop();
+    stackIndex.delete(id);
     state.set(id, "visited");
     return null;
   };

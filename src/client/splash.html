@@ -7,26 +7,28 @@
       name="viewport"
       content="initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, width=device-width, height=device-height, user-scalable=0"
     />
-    <title>devvit</title>
+    <title>Circuit Quest — Daily Puzzle</title>
   </head>
   <body class="app">
-    <img class="snoo" src="/snoo.png" alt="Snoo" />
-    <div class="content">
-      <h1 class="title" id="title"></h1>
-      <p class="description">
-        Edit <span class="code">src/client/splash.ts</span> to get started.
-      </p>
+    <div class="card">
+      <div class="eyebrow-row">
+        <span class="daily-pill" id="daily-pill">DAILY CHALLENGE</span>
+        <span class="date-label" id="date-label"></span>
+      </div>
+
+      <h1 class="title">CIRCUIT QUEST</h1>
+      <p class="mission-title" id="mission-title">Loading today's puzzle...</p>
+      <p class="mission-objective" id="mission-objective"></p>
+
+      <div class="action-preview">
+        <span class="mechanic-badge" id="mechanic-badge"></span>
+        <span class="mechanic-hint" id="mechanic-hint"></span>
+      </div>
+
+      <button class="start-button" id="start-button">Play Today's Puzzle</button>
+      <p class="greeting" id="greeting"></p>
     </div>
-    <div>
-      <button class="start-button" id="start-button">Start</button>
-    </div>
-    <footer class="footer">
-      <div class="docs-link" tabindex="0" id="docs-link">Docs</div>
-      <span class="divider">|</span>
-      <div class="docs-link" tabindex="0" id="playtest-link">r/Devvit</div>
-      <span class="divider">|</span>
-      <div class="docs-link" tabindex="0" id="discord-link">Discord</div>
-    </footer>
+
     <script type="module" src="splash.ts" defer></script>
   </body>
 </html>

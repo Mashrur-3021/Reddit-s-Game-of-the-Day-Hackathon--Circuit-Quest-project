@@ -2,133 +2,65 @@ import type { Circuit } from "../engine/types.ts";
 import { connectionExample } from "./fixtures/connectionExample.ts";
 import { gateExample } from "./fixtures/gateExample.ts";
 import { switchExample } from "./fixtures/switchExample.ts";
-import { generateConnectionPuzzle } from "./templates/connectionTemplate.ts";
-import { generateGatePuzzle } from "./templates/gateTemplate.ts";
-import { generateSwitchPuzzle } from "./templates/switchTemplate.ts";
+import { TEMPLATES, templateByIndex, templateCount } from "./templates/designedTemplates.ts";
 import { PuzzleType } from "./types.ts";
-import type { Puzzle, PuzzleBundle } from "./types.ts";
+import type { Puzzle } from "./types.ts";
+import { selectDailyPuzzle, type DailyPuzzle, PUZZLE_GENERATOR_VERSION } from "./dailyPuzzle.ts";
 
-/** GATE and CONNECTION show a truth table of 2^inputs rows; 4 inputs = 16 rows is the UI maximum. */
-export const MAX_TABLE_INPUTS = 4;
-export const DEFAULT_INPUT_COUNT = 3;
-export const DEFAULT_NOT_GATES = 1;
-export const DEFAULT_WRONG_PARTS = 1;
+export { selectDailyPuzzle, type DailyPuzzle, PUZZLE_GENERATOR_VERSION };
 
-/** Menu entry for a curated puzzle. */
+const FIXTURES = [
+  { title: "Reactor Power", bundle: switchExample },
+  { title: "Parity Check", bundle: gateExample },
+  { title: "Cooling Interlock", bundle: connectionExample },
+] as const;
+
+/** Menu entry for a puzzle. Players never choose size, gate count, or mechanic. */
 export interface PuzzleInfo {
-  id: string;
-  type: PuzzleType;
-  title: string;
-  inputCount: number;
+  readonly id: string;
+  readonly type: PuzzleType;
+  readonly title: string;
 }
 
-/** Options each mechanic accepts when generating. Anything left out uses the default. */
-export interface OptionsByType {
-  [PuzzleType.SWITCH]: { inputCount?: number; notGates?: number };
-  [PuzzleType.GATE]: { inputCount?: number; notGates?: number; wrongGates?: number };
-  [PuzzleType.CONNECTION]: { inputCount?: number; notGates?: number; wrongWires?: number };
+/** A puzzle together with one known solved circuit. The game itself only needs `puzzle`. */
+export interface PuzzleBundle {
+  readonly puzzle: Puzzle;
+  readonly solution: Circuit;
 }
 
-export type OptionsFor<T extends PuzzleType> = OptionsByType[T];
-
-export type GeneratedPuzzleResult =
-  | { ok: true; puzzle: Puzzle }
-  | { ok: false; errors: string[] };
-
-const CURATED: ReadonlyArray<{ title: string; bundle: PuzzleBundle }> = [
-  { title: "Flip the switch", bundle: switchExample },
-  { title: "Fix the gate", bundle: gateExample },
-  { title: "Move the wire", bundle: connectionExample },
-];
-
-const ALLOWED_OPTIONS: Record<PuzzleType, readonly string[]> = {
-  [PuzzleType.SWITCH]: ["inputCount", "notGates"],
-  [PuzzleType.GATE]: ["inputCount", "notGates", "wrongGates"],
-  [PuzzleType.CONNECTION]: ["inputCount", "notGates", "wrongWires"],
-};
-
-function countInputs(circuit: Circuit): number {
-  return circuit.nodes.filter((node) => node.kind === "INPUT").length;
-}
-
-/** The scene gets its own copy, so changing it never touches the registry. */
-function copyOf(puzzle: Puzzle): Puzzle {
-  return structuredClone(puzzle);
-}
-
-/** Menu list of the curated puzzles, in display order. */
+/** Menu list of the designed templates, in display order. */
 export function listPuzzles(): PuzzleInfo[] {
-  return CURATED.map(({ title, bundle }) => ({
+  return TEMPLATES.map(({ title, bundle }) => ({
     id: bundle.puzzle.id,
     type: bundle.puzzle.type,
     title,
-    inputCount: countInputs(bundle.puzzle.initialCircuit),
   }));
 }
 
-/** A curated puzzle by id, or undefined. The known solution is never included. */
+/** The mechanic-specific example fixtures, in display order. */
+export function listFixturePuzzles(): PuzzleInfo[] {
+  return FIXTURES.map(({ title, bundle }) => ({
+    id: bundle.puzzle.id,
+    type: bundle.puzzle.type,
+    title,
+  }));
+}
+
+/** A fixture puzzle for the requested mechanic, or undefined. */
+export function getFixturePuzzle(type: PuzzleType): Puzzle | undefined {
+  const entry = FIXTURES.find(({ bundle }) => bundle.puzzle.type === type);
+  return entry ? structuredClone(entry.bundle.puzzle) : undefined;
+}
+
+/** A registered puzzle by id, or undefined. The known solution is never included. */
 export function getPuzzleById(id: string): Puzzle | undefined {
-  const entry = CURATED.find(({ bundle }) => bundle.puzzle.id === id);
-  return entry ? copyOf(entry.bundle.puzzle) : undefined;
+  const entry = TEMPLATES.find(({ bundle }) => bundle.puzzle.id === id);
+  if (entry) return structuredClone(entry.bundle.puzzle);
+  const fixture = FIXTURES.find(({ bundle }) => bundle.puzzle.id === id);
+  return fixture ? structuredClone(fixture.bundle.puzzle) : undefined;
 }
 
-/**
- * Generates a puzzle of one mechanic from a seed. The same type, seed and options
- * always give the same puzzle, so a daily seed gives everyone the same puzzle.
- * The known solution is never included.
- *
- * GATE and CONNECTION puzzles allow at most MAX_TABLE_INPUTS inputs so the truth table fits the screen.
- */
-export function generatePuzzle<T extends PuzzleType>(
-  type: T,
-  seed: number,
-  options?: OptionsFor<T>,
-): GeneratedPuzzleResult {
-  const given: Record<string, number | undefined> = { ...options };
-  const unknown = Object.keys(given).filter((key) => !ALLOWED_OPTIONS[type].includes(key));
-  if (unknown.length > 0) {
-    return { ok: false, errors: unknown.map((key) => `Option ${key} does not apply to ${type}`) };
-  }
+/** The puzzle-generator version used for daily selection. */
+export const PUZZLE_VERSION = PUZZLE_GENERATOR_VERSION;
 
-  const inputCount = given.inputCount ?? DEFAULT_INPUT_COUNT;
-  const notGates = given.notGates ?? DEFAULT_NOT_GATES;
-  const prefix = `${type.toLowerCase()}-${seed}-i${inputCount}n${notGates}`;
-
-  if (type !== PuzzleType.SWITCH && inputCount > MAX_TABLE_INPUTS) {
-    return {
-      ok: false,
-      errors: [`${type} puzzles allow at most ${MAX_TABLE_INPUTS} inputs (truth table size)`],
-    };
-  }
-
-  switch (type) {
-    case PuzzleType.SWITCH: {
-      const result = generateSwitchPuzzle({ id: prefix, seed, inputCount, notGates });
-      return result.ok ? { ok: true, puzzle: result.bundle.puzzle } : result;
-    }
-    case PuzzleType.GATE: {
-      const wrongGates = given.wrongGates ?? DEFAULT_WRONG_PARTS;
-      const result = generateGatePuzzle({
-        id: `${prefix}w${wrongGates}`,
-        seed,
-        inputCount,
-        notGates,
-        wrongGates,
-      });
-      return result.ok ? { ok: true, puzzle: result.bundle.puzzle } : result;
-    }
-    case PuzzleType.CONNECTION: {
-      const wrongWires = given.wrongWires ?? DEFAULT_WRONG_PARTS;
-      const result = generateConnectionPuzzle({
-        id: `${prefix}w${wrongWires}`,
-        seed,
-        inputCount,
-        notGates,
-        wrongWires,
-      });
-      return result.ok ? { ok: true, puzzle: result.bundle.puzzle } : result;
-    }
-    default:
-      return { ok: false, errors: [`Unknown puzzle type: ${String(type)}`] };
-  }
-}
+export { templateCount, templateByIndex };

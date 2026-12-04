@@ -1,38 +1,45 @@
 import { GateType } from "../../engine/types.ts";
 import type { Circuit } from "../../engine/types.ts";
-import { ObjectiveType, PuzzleType } from "../types.ts";
-import type { PuzzleBundle } from "../types.ts";
+import { createSwitchTemplate } from "../templates/switchTemplate.ts";
 
-/** Wiring shared by the start and the solution: Y = (A AND B) OR (NOT C). */
-function circuit(a: boolean, b: boolean, c: boolean): Circuit {
-  return {
-    nodes: [
-      { id: "in-a", kind: "INPUT", label: "A", value: a },
-      { id: "in-b", kind: "INPUT", label: "B", value: b },
-      { id: "in-c", kind: "INPUT", label: "C", value: c },
-      { id: "and", kind: "GATE", label: "G1", gateType: GateType.AND },
-      { id: "not", kind: "GATE", label: "G2", gateType: GateType.NOT },
-      { id: "or", kind: "GATE", label: "G3", gateType: GateType.OR },
-      { id: "out", kind: "OUTPUT", label: "Y" },
-    ],
-    connections: [
-      { id: "c1", from: "in-a", to: "and", toPort: 0 },
-      { id: "c2", from: "in-b", to: "and", toPort: 1 },
-      { id: "c3", from: "in-c", to: "not", toPort: 0 },
-      { id: "c4", from: "and", to: "or", toPort: 0 },
-      { id: "c5", from: "not", to: "or", toPort: 1 },
-      { id: "c6", from: "or", to: "out", toPort: 0 },
-    ],
-  };
+const solution: Circuit = {
+  nodes: [
+    { id: "reactor-key-switch", kind: "INPUT", label: "Reactor key", value: true },
+    { id: "power-main-switch", kind: "INPUT", label: "Main power", value: true },
+    { id: "reactor-enable-gate", kind: "GATE", label: "Enable reactor", gateType: GateType.AND },
+    { id: "reactor-status", kind: "OUTPUT", label: "Reactor status" },
+  ],
+  connections: [
+    {
+      id: "reactor-key-feed",
+      from: "reactor-key-switch",
+      to: "reactor-enable-gate",
+      toPort: 0,
+    },
+    {
+      id: "power-main-feed",
+      from: "power-main-switch",
+      to: "reactor-enable-gate",
+      toPort: 1,
+    },
+    {
+      id: "reactor-enable-to-status",
+      from: "reactor-enable-gate",
+      to: "reactor-status",
+      toPort: 0,
+    },
+  ],
+};
+
+const result = createSwitchTemplate({
+  id: "fixture-switch-reactor-power",
+  solution,
+  outputId: "reactor-status",
+  initialInputValues: { "power-main-switch": false },
+});
+
+if (!result.ok) {
+  throw new Error(`Invalid SWITCH fixture: ${result.errors.join("; ")}`);
 }
 
-/** Start: A=1, B=0, C=1 gives Y=0. Goal: Y=1. Solution: flip C. */
-export const switchExample: PuzzleBundle = {
-  puzzle: {
-    id: "fixture-switch-1",
-    type: PuzzleType.SWITCH,
-    initialCircuit: circuit(true, false, true),
-    objective: { type: ObjectiveType.OUTPUT_STATE, outputId: "out", expected: true },
-  },
-  solution: circuit(true, false, false),
-};
+export const switchExample = result.bundle;

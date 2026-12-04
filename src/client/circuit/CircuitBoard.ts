@@ -1,5 +1,4 @@
 import { GameObjects, Geom, Input, Scene } from 'phaser';
-import { evaluateCircuit } from '../../engine/CircuitEvaluator';
 import type { EvaluationResult } from '../../engine/CircuitEvaluator';
 import { getGateInputCount } from '../../engine/GraphUtils';
 import type {
@@ -47,7 +46,7 @@ export type CircuitBoardConfig = {
   readonly y?: number;
   readonly circuit: Circuit;
   readonly puzzleType?: PuzzleType;
-  readonly evaluation?: EvaluationResult;
+  readonly evaluation: EvaluationResult;
   readonly layoutOptions?: LayoutOptions;
   readonly callbacks?: CircuitBoardCallbacks;
 };
@@ -57,6 +56,7 @@ type NodeVisual = {
   readonly bg: GameObjects.Rectangle;
   readonly labelText: GameObjects.Text;
   readonly primaryText: GameObjects.Text;
+  readonly signalText: GameObjects.Text | null;
   readonly statusDot: GameObjects.Arc | null;
 };
 
@@ -130,7 +130,7 @@ export class CircuitBoard extends GameObjects.Container {
     super(scene, config.x ?? 0, config.y ?? 0);
     this.circuit = config.circuit;
     this.puzzleType = config.puzzleType ?? null;
-    this.evaluation = config.evaluation ?? evaluateCircuit(config.circuit);
+    this.evaluation = config.evaluation;
     this.layoutOptions = config.layoutOptions;
     this.callbacks = config.callbacks ?? {};
 
@@ -155,16 +155,16 @@ export class CircuitBoard extends GameObjects.Container {
     return this.layout;
   }
 
-  setCircuit(circuit: Circuit, evaluation?: EvaluationResult): void {
+  setCircuit(circuit: Circuit, evaluation: EvaluationResult): void {
     this.circuit = circuit;
-    this.evaluation = evaluation ?? evaluateCircuit(circuit);
+    this.evaluation = evaluation;
     this.layout = layoutCircuit(this.circuit, this.layoutOptions);
     this.rebuildBoard();
   }
 
-  updateSignals(circuit: Circuit, evaluation?: EvaluationResult): void {
+  updateSignals(circuit: Circuit, evaluation: EvaluationResult): void {
     this.circuit = circuit;
-    this.evaluation = evaluation ?? evaluateCircuit(circuit);
+    this.evaluation = evaluation;
 
     for (const node of circuit.nodes) {
       const visual = this.nodeVisuals.get(node.id);
@@ -202,14 +202,9 @@ export class CircuitBoard extends GameObjects.Container {
   }
 
   private getSignalValue(nodeId: NodeId): boolean | undefined {
-    if (!this.evaluation.ok) {
-      const node = this.circuit.nodes.find((n) => n.id === nodeId);
-      if (node && node.kind === 'INPUT') {
-        return node.value;
-      }
-      return undefined;
-    }
-    return this.evaluation.values.get(nodeId);
+    return this.evaluation.ok
+      ? this.evaluation.values.get(nodeId)
+      : undefined;
   }
 
   private rebuildBoard(): void {
@@ -240,20 +235,21 @@ export class CircuitBoard extends GameObjects.Container {
 
     let labelText: GameObjects.Text;
     let primaryText: GameObjects.Text;
+    let signalText: GameObjects.Text | null = null;
     let statusDot: GameObjects.Arc | null = null;
 
     if (node.kind === 'INPUT') {
       labelText = this.scene.add
-        .text(x - width / 2 + 12, y, node.label, {
+        .text(x, y - 12, `INPUT: ${node.label}`, {
           ...CIRCUIT_TYPOGRAPHY.styles.nodeLabel,
         })
-        .setOrigin(0, 0.5);
+        .setOrigin(0.5);
 
       primaryText = this.scene.add
-        .text(x + width / 2 - 14, y, node.value ? '1' : '0', {
+        .text(x, y + 10, node.value ? 'TRUE' : 'FALSE', {
           ...CIRCUIT_TYPOGRAPHY.styles.nodeValue,
         })
-        .setOrigin(1, 0.5);
+        .setOrigin(0.5);
 
       this.nodeLayer.add([bg, labelText, primaryText]);
       this.bindInputInteraction(node, bg);
@@ -265,11 +261,16 @@ export class CircuitBoard extends GameObjects.Container {
         .setOrigin(0.5);
 
       primaryText = this.scene.add
-        .text(x, y + 5, node.gateType, {
+        .text(x, y - 2, node.gateType, {
           ...CIRCUIT_TYPOGRAPHY.styles.gateSymbol,
         })
         .setOrigin(0.5);
 
+      signalText = this.scene.add
+        .text(x, y + height / 2 - 8, 'UNKNOWN', {
+          ...CIRCUIT_TYPOGRAPHY.styles.portLabel,
+        })
+        .setOrigin(0.5);
       statusDot = this.scene.add.circle(
         x + width / 2 - 11,
         y - height / 2 + 11,
@@ -277,20 +278,20 @@ export class CircuitBoard extends GameObjects.Container {
         CIRCUIT_COLORS.signalUnresolved.num,
       );
 
-      this.nodeLayer.add([bg, labelText, primaryText, statusDot]);
+      this.nodeLayer.add([bg, labelText, primaryText, signalText, statusDot]);
       this.bindGateInteraction(node, bg);
     } else {
       labelText = this.scene.add
-        .text(x - width / 2 + 12, y, node.label, {
+        .text(x, y - 15, `OUTPUT: ${node.label}`, {
           ...CIRCUIT_TYPOGRAPHY.styles.nodeLabel,
         })
-        .setOrigin(0, 0.5);
+        .setOrigin(0.5);
 
       primaryText = this.scene.add
-        .text(x + width / 2 - 14, y, '?', {
+        .text(x, y + 12, 'UNKNOWN', {
           ...CIRCUIT_TYPOGRAPHY.styles.nodeValue,
         })
-        .setOrigin(1, 0.5);
+        .setOrigin(0.5);
 
       this.nodeLayer.add([bg, labelText, primaryText]);
     }
@@ -300,6 +301,7 @@ export class CircuitBoard extends GameObjects.Container {
       bg,
       labelText,
       primaryText,
+      signalText,
       statusDot,
     };
 
@@ -341,7 +343,7 @@ export class CircuitBoard extends GameObjects.Container {
           : CIRCUIT_COLORS.borderStrong.num,
       );
     visual.primaryText
-      .setText(active ? '1' : '0')
+      .setText(active ? 'TRUE' : 'FALSE')
       .setColor(
         active
           ? CIRCUIT_COLORS.signalHigh.hex
@@ -375,6 +377,15 @@ export class CircuitBoard extends GameObjects.Container {
       );
 
     visual.primaryText.setText(node.gateType).setColor(gateColor.hex);
+    visual.signalText
+      ?.setText(signal === undefined ? 'UNKNOWN' : signal ? 'TRUE' : 'FALSE')
+      .setColor(
+        signal === true
+          ? CIRCUIT_COLORS.signalHigh.hex
+          : signal === false
+            ? CIRCUIT_COLORS.textSecondary.hex
+            : CIRCUIT_COLORS.textMuted.hex,
+      );
 
     if (visual.statusDot) {
       const dotColor =
@@ -399,7 +410,7 @@ export class CircuitBoard extends GameObjects.Container {
           CIRCUIT_SIZING.node.strokeWidth,
           CIRCUIT_COLORS.error.num,
         );
-      visual.primaryText.setText('?').setColor(CIRCUIT_COLORS.error.hex);
+      visual.primaryText.setText('UNKNOWN').setColor(CIRCUIT_COLORS.error.hex);
       return;
     }
 
@@ -420,7 +431,7 @@ export class CircuitBoard extends GameObjects.Container {
       );
 
     visual.primaryText
-      .setText(signal ? '1' : '0')
+      .setText(signal ? 'TRUE' : 'FALSE')
       .setColor(
         signal
           ? CIRCUIT_COLORS.signalHigh.hex
@@ -519,7 +530,8 @@ export class CircuitBoard extends GameObjects.Container {
       );
 
     const canConnect =
-      this.puzzleType === null || this.puzzleType === PuzzleType.CONNECTION;
+      this.puzzleType === null ||
+      this.puzzleType === PuzzleType.CONNECTION;
     if (canConnect && this.callbacks.onPortClick) {
       const hitRadius = CIRCUIT_SIZING.port.hitRadius;
       circle.setInteractive({
@@ -682,7 +694,10 @@ export class CircuitBoard extends GameObjects.Container {
   }
 
   private setupWireInteraction(): void {
-    if (this.puzzleType !== null && this.puzzleType !== PuzzleType.CONNECTION) {
+    if (
+      this.puzzleType !== null &&
+      this.puzzleType !== PuzzleType.CONNECTION
+    ) {
       return;
     }
 

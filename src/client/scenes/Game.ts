@@ -1,29 +1,28 @@
 import { GameObjects, Input, Scene } from 'phaser';
 import { evaluateCircuit } from '../../engine/CircuitEvaluator';
+import type { EvaluationResult } from '../../engine/CircuitEvaluator';
 import {
-  addConnection,
   cloneInitialCircuit,
-  removeConnection,
-  setGateType,
+  cycleGateType,
+  replaceConnectionSource,
   setInputValue,
 } from '../../engine/modifications';
-import { GateType } from '../../engine/types';
 import type { Circuit, Connection, NodeId } from '../../engine/types';
-import { generatePuzzle, getPuzzleById } from '../../puzzles/PuzzleRegistry';
+import { getFixturePuzzle } from '../../puzzles/PuzzleRegistry';
 import { checkObjective } from '../../puzzles/objective';
 import { PuzzleType } from '../../puzzles/types';
 import type { Puzzle } from '../../puzzles/types';
+import { validatePuzzle } from '../../puzzles/validatePuzzle';
 import { CircuitBoard } from '../circuit/CircuitBoard';
 import type { PortRef } from '../circuit/CircuitBoard';
-import { TruthTablePanel } from '../circuit/TruthTablePanel';
+import { ObjectivePanel } from '../circuit/ObjectivePanel';
+import {
+  clearCompletion,
+  loadCompletion,
+  saveCompletion,
+} from '../persistence/completionStorage';
 import { CIRCUIT_COLORS, CIRCUIT_TYPOGRAPHY } from '../circuit/theme';
 import type { GameSceneData } from './MainMenu';
-
-const TWO_INPUT_GATE_CYCLE: readonly GateType[] = [
-  GateType.AND,
-  GateType.OR,
-  GateType.XOR,
-];
 
 const MECHANIC_INFO: Record<
   PuzzleType,
@@ -37,15 +36,15 @@ const MECHANIC_INFO: Record<
   },
   [PuzzleType.GATE]: {
     label: 'GATE',
-    hint: 'Click logic gates to cycle their type and match the truth table',
+    hint: 'Click logic gates to cycle their type and match the target output',
     colorNum: CIRCUIT_COLORS.accentGate.num,
     colorHex: CIRCUIT_COLORS.accentGate.hex,
   },
   [PuzzleType.CONNECTION]: {
     label: 'CONNECTION',
-    hint: 'Click a wire to remove it, or click two ports to connect them',
-    colorNum: CIRCUIT_COLORS.accentConnection.num,
-    colorHex: CIRCUIT_COLORS.accentConnection.hex,
+    hint: 'Select a wire; click an output to change its source. Click wire again to deselect.',
+    colorNum: CIRCUIT_COLORS.accentGate.num,
+    colorHex: CIRCUIT_COLORS.accentGate.hex,
   },
 };
 
@@ -57,36 +56,34 @@ type HudButton = {
 };
 
 function createFallbackPuzzle(): Puzzle {
-  const curated = getPuzzleById('gate-example');
-  if (curated) return curated;
-  const generated = generatePuzzle(PuzzleType.GATE, 20261204);
-  if (generated.ok) return generated.puzzle;
+  const fixture = getFixturePuzzle(PuzzleType.GATE);
+  if (fixture) return fixture;
   throw new Error('Failed to load fallback puzzle');
-}
-
-function nextGateInCycle(current: GateType): GateType {
-  const idx = TWO_INPUT_GATE_CYCLE.indexOf(current);
-  if (idx === -1) return GateType.AND;
-  return TWO_INPUT_GATE_CYCLE[(idx + 1) % TWO_INPUT_GATE_CYCLE.length] ?? GateType.AND;
 }
 
 export class Game extends Scene {
   private puzzle!: Puzzle;
   private circuit!: Circuit;
+  private evaluation!: EvaluationResult;
   private undoStack: Circuit[] = [];
   private selectedPort: PortRef | null = null;
+  private selectedWireId: string | null = null;
   private solved = false;
+  private displayedMoves = 0;
 
   private bgGraphics: GameObjects.Graphics | null = null;
   private hudContainer: GameObjects.Container | null = null;
   private board: CircuitBoard | null = null;
-  private truthPanel: TruthTablePanel | null = null;
+  private objectivePanel: ObjectivePanel | null = null;
 
   private movesText: GameObjects.Text | null = null;
   private statusText: GameObjects.Text | null = null;
   private undoBtn: HudButton | null = null;
   private resetBtn: HudButton | null = null;
   private menuBtn: HudButton | null = null;
+
+  private isDaily: boolean = false;
+  private dateKey: string | null = null;
 
   private resizeHandler: (() => void) | null = null;
   private previewMoveHandler: ((pointer: Input.Pointer) => void) | null = null;
@@ -96,22 +93,35 @@ export class Game extends Scene {
   }
 
   init(data?: GameSceneData): void {
-    this.puzzle = data?.puzzle
-      ? {
-          ...data.puzzle,
-          initialCircuit: cloneInitialCircuit(data.puzzle.initialCircuit),
-        }
-      : createFallbackPuzzle();
+    const puzzle = data?.puzzle ?? createFallbackPuzzle();
+    const validation = validatePuzzle(puzzle);
+    if (!validation.valid) {
+      throw new Error(`Invalid puzzle "${puzzle.id}": ${validation.errors.join('; ')}`);
+    }
 
-    this.circuit = cloneInitialCircuit(this.puzzle.initialCircuit);
+    this.puzzle = {
+      ...puzzle,
+      initialCircuit: cloneInitialCircuit(puzzle.initialCircuit),
+    };
+
+    this.isDaily = data?.isDaily ?? false;
+    this.dateKey = data?.dateKey ?? null;
+
+    const completion = loadCompletion(this.puzzle);
+    this.circuit = completion
+      ? structuredClone(completion.circuit)
+      : cloneInitialCircuit(this.puzzle.initialCircuit);
+    this.evaluation = evaluateCircuit(this.circuit);
     this.undoStack = [];
     this.selectedPort = null;
-    this.solved = false;
+    this.selectedWireId = null;
+    this.solved = completion !== null;
+    this.displayedMoves = completion?.moves ?? 0;
 
     this.bgGraphics = null;
     this.hudContainer = null;
     this.board = null;
-    this.truthPanel = null;
+    this.objectivePanel = null;
     this.movesText = null;
     this.statusText = null;
     this.undoBtn = null;
@@ -127,9 +137,12 @@ export class Game extends Scene {
     this.bgGraphics = this.add.graphics();
     this.buildHud();
     this.buildBoard();
-    this.buildTruthPanel();
+    this.buildObjectivePanel();
 
     this.evaluateAndCheckWin(false);
+    if (this.solved) {
+      this.setStatus('Puzzle solved!', false);
+    }
     this.refreshControlStates();
     this.refreshLayout();
 
@@ -271,10 +284,11 @@ export class Game extends Scene {
   private buildBoard(): void {
     this.board = new CircuitBoard(this, {
       circuit: this.circuit,
+      evaluation: this.evaluation,
       puzzleType: this.puzzle.type,
       callbacks: {
         onToggleInput: (nodeId, nextValue) => this.handleToggleInput(nodeId, nextValue),
-        onCycleGate: (nodeId, currentType) => this.handleCycleGate(nodeId, currentType),
+        onCycleGate: (nodeId) => this.handleCycleGate(nodeId),
         onPortClick: (port) => this.handlePortClick(port),
         onWireClick: (connection) => this.handleWireClick(connection),
       },
@@ -282,17 +296,14 @@ export class Game extends Scene {
     this.add.existing(this.board);
   }
 
-  private buildTruthPanel(): void {
-    const labels = new Map<NodeId, string>();
-    for (const node of this.circuit.nodes) {
-      labels.set(node.id, node.label);
-    }
-
-    this.truthPanel = new TruthTablePanel(this, {
+  private buildObjectivePanel(): void {
+    this.objectivePanel = new ObjectivePanel(this, {
       objective: this.puzzle.objective,
-      nodeLabels: labels,
+      outputLabel:
+        this.circuit.nodes.find((node) => node.id === this.puzzle.objective.outputId)?.label ??
+        this.puzzle.objective.outputId,
     });
-    this.add.existing(this.truthPanel);
+    this.add.existing(this.objectivePanel);
   }
 
   private handleToggleInput(nodeId: NodeId, nextValue: boolean): void {
@@ -305,10 +316,9 @@ export class Game extends Scene {
     this.commitMove(result.circuit, false);
   }
 
-  private handleCycleGate(nodeId: NodeId, currentType: GateType): void {
+  private handleCycleGate(nodeId: NodeId): void {
     if (this.solved || this.puzzle.type !== PuzzleType.GATE) return;
-    const nextType = nextGateInCycle(currentType);
-    const result = setGateType(this.circuit, nodeId, nextType);
+    const result = cycleGateType(this.circuit, nodeId);
     if (!result.ok) {
       this.setStatus(result.errors[0] ?? 'Unable to change gate', true);
       return;
@@ -318,95 +328,57 @@ export class Game extends Scene {
 
   private handleWireClick(connection: Connection): void {
     if (this.solved || this.puzzle.type !== PuzzleType.CONNECTION) return;
-    const result = removeConnection(this.circuit, connection.id);
-    if (!result.ok) {
-      this.setStatus(result.errors[0] ?? 'Unable to remove wire', true);
+
+    if (this.selectedWireId === connection.id) {
+      this.clearPortSelection();
+      this.setStatus('Deselected.', false);
       return;
     }
+
     this.clearPortSelection();
-    this.commitMove(result.circuit, true);
+    this.selectedWireId = connection.id;
+    this.setStatus('Selected wire. Click an output port to change its source.', false);
   }
 
   private handlePortClick(port: PortRef): void {
     if (this.solved || this.puzzle.type !== PuzzleType.CONNECTION) return;
 
-    if (!this.selectedPort) {
-      this.selectedPort = port;
-      this.board?.setSelectedPort(port);
-      const targetDir = port.direction === 'OUTPUT' ? 'input' : 'output';
-      this.setStatus(`Select a target ${targetDir} port to connect`, false);
-      return;
-    }
-
-    if (
-      this.selectedPort.nodeId === port.nodeId &&
-      this.selectedPort.direction === port.direction &&
-      this.selectedPort.portIndex === port.portIndex
-    ) {
-      this.clearPortSelection();
-      this.setStatus('', false);
-      return;
-    }
-
-    if (this.selectedPort.direction === port.direction) {
-      this.selectedPort = port;
-      this.board?.setSelectedPort(port);
-      this.board?.setPreviewWire(null, null);
-      return;
-    }
-
-    const fromNodeId =
-      this.selectedPort.direction === 'OUTPUT'
-        ? this.selectedPort.nodeId
-        : port.nodeId;
-    const toNodeId =
-      this.selectedPort.direction === 'INPUT'
-        ? this.selectedPort.nodeId
-        : port.nodeId;
-    const toPort =
-      this.selectedPort.direction === 'INPUT'
-        ? this.selectedPort.portIndex
-        : port.portIndex;
-
-    let workingCircuit = this.circuit;
-    const existing = workingCircuit.connections.find(
-      (c) => c.to === toNodeId && c.toPort === toPort,
-    );
-    if (existing) {
-      const removed = removeConnection(workingCircuit, existing.id);
-      if (!removed.ok) {
+    if (this.selectedWireId) {
+      const connection = this.circuit.connections.find(
+        (candidate) => candidate.id === this.selectedWireId,
+      );
+      if (!connection) {
         this.clearPortSelection();
-        this.setStatus(removed.errors[0] ?? 'Unable to replace connection', true);
+        this.setStatus('Selected connection no longer exists', true);
         return;
       }
-      workingCircuit = removed.circuit;
-    }
 
-    const added = addConnection(workingCircuit, fromNodeId, toNodeId, toPort);
-    this.clearPortSelection();
+      if (port.direction !== 'OUTPUT') {
+        this.setStatus('Select an output port to change the wire source.', true);
+        return;
+      }
 
-    if (!added.ok) {
-      this.setStatus(added.errors[0] ?? 'Invalid connection', true);
+      const updated = replaceConnectionSource(this.circuit, connection.id, port.nodeId);
+      if (!updated.ok) {
+        this.setStatus(updated.errors[0] ?? 'Invalid connection', true);
+        return;
+      }
+      this.clearPortSelection();
+      this.commitMove(updated.circuit, true);
+      this.setStatus('Connection source updated.', false);
       return;
     }
 
-    this.commitMove(added.circuit, true);
+    // No wire selected - do nothing for CONNECTION puzzles
+    this.setStatus('Select a wire first to change its source.', true);
   }
 
   private commitMove(nextCircuit: Circuit, topologyChanged: boolean): void {
     this.undoStack.push(this.circuit);
+    this.displayedMoves = this.undoStack.length;
     this.circuit = nextCircuit;
     this.setStatus('', false);
-
-    if (topologyChanged) {
-      this.board?.setCircuit(this.circuit);
-      this.refreshLayout();
-    } else {
-      this.board?.updateSignals(this.circuit);
-    }
-
-    this.refreshControlStates();
-    this.evaluateAndCheckWin(true);
+    this.refreshCircuitState(topologyChanged, true);
   }
 
   private handleUndo(): void {
@@ -415,37 +387,47 @@ export class Game extends Scene {
     if (!previous) return;
 
     this.circuit = previous;
+    this.displayedMoves = this.undoStack.length;
     this.clearPortSelection();
     this.setStatus('', false);
-    this.board?.setCircuit(this.circuit);
-    this.refreshLayout();
-    this.refreshControlStates();
-    this.evaluateAndCheckWin(false);
+    this.refreshCircuitState(true, false);
   }
 
   private handleReset(): void {
-    if (this.solved) return;
+    clearCompletion(this.puzzle.id);
+    this.solved = false;
     this.circuit = cloneInitialCircuit(this.puzzle.initialCircuit);
     this.undoStack = [];
+    this.displayedMoves = 0;
     this.clearPortSelection();
     this.setStatus('Circuit reset', false);
-    this.board?.setCircuit(this.circuit);
-    this.refreshLayout();
+    this.refreshCircuitState(true, false);
+  }
+
+  private refreshCircuitState(rebuildBoard: boolean, allowWinTransition: boolean): void {
+    this.evaluation = evaluateCircuit(this.circuit);
+    if (rebuildBoard) {
+      this.board?.setCircuit(this.circuit, this.evaluation);
+      this.refreshLayout();
+    } else {
+      this.board?.updateSignals(this.circuit, this.evaluation);
+    }
     this.refreshControlStates();
-    this.evaluateAndCheckWin(false);
+    this.evaluateAndCheckWin(allowWinTransition);
   }
 
   private clearPortSelection(): void {
     this.selectedPort = null;
+    this.selectedWireId = null;
     this.board?.setSelectedPort(null);
     this.board?.setPreviewWire(null, null);
   }
 
   private refreshControlStates(): void {
-    this.movesText?.setText(`Moves: ${this.undoStack.length}`);
+    this.movesText?.setText(`Moves: ${this.displayedMoves}`);
     const hasMoves = this.undoStack.length > 0 && !this.solved;
     this.undoBtn?.setEnabled(hasMoves);
-    this.resetBtn?.setEnabled(hasMoves);
+    this.resetBtn?.setEnabled(hasMoves || this.solved);
   }
 
   private setStatus(message: string, isError: boolean): void {
@@ -458,16 +440,20 @@ export class Game extends Scene {
   }
 
   private evaluateAndCheckWin(allowWinTransition: boolean): void {
-    const evalResult = evaluateCircuit(this.circuit);
-    const currentOutput = evalResult.ok
-      ? (evalResult.values.get(this.puzzle.objective.outputId) ?? null)
+    const currentOutput = this.evaluation.ok
+      ? (this.evaluation.values.get(this.puzzle.objective.outputId) ?? null)
       : null;
 
-    const objectiveResult = checkObjective(this.circuit, this.puzzle.objective);
-    this.truthPanel?.updateState(objectiveResult, currentOutput);
+    const objectiveResult = checkObjective(
+      this.circuit,
+      this.puzzle.objective,
+    );
+    this.objectivePanel?.updateState(objectiveResult, currentOutput);
 
     if (allowWinTransition && objectiveResult.ok && objectiveResult.satisfied && !this.solved) {
       this.solved = true;
+      this.displayedMoves = this.undoStack.length;
+      saveCompletion(this.puzzle, this.circuit, this.displayedMoves);
       this.refreshControlStates();
       this.statusText
         ?.setText('Puzzle solved!')
@@ -477,7 +463,9 @@ export class Game extends Scene {
         this.scene.start('GameOver', {
           puzzle: this.puzzle,
           puzzleType: this.puzzle.type,
-          moves: this.undoStack.length,
+          moves: this.displayedMoves,
+          isDaily: this.isDaily,
+          dateKey: this.dateKey,
         });
       });
     }
@@ -509,19 +497,19 @@ export class Game extends Scene {
       this.statusText?.setPosition(24, height - 12);
     }
 
-    // Position TruthTablePanel on the right
+    // Position the objective panel on the right
     let panelReserveWidth = 0;
-    if (this.truthPanel) {
-      const panelSize = this.truthPanel.getPanelSize();
+    if (this.objectivePanel) {
+      const panelSize = this.objectivePanel.getPanelSize();
       const maxPanelHeight = Math.max(120, height - topHudHeight - bottomPad);
       const panelScale = Math.min(1, maxPanelHeight / panelSize.height);
-      this.truthPanel.setScale(panelScale);
+      this.objectivePanel.setScale(panelScale);
 
       const scaledW = panelSize.width * panelScale;
       const scaledH = panelSize.height * panelScale;
       const panelX = width - rightPad - scaledW;
       const panelY = topHudHeight + Math.max(0, (maxPanelHeight - scaledH) / 2);
-      this.truthPanel.setPosition(panelX, panelY);
+      this.objectivePanel.setPosition(panelX, panelY);
       panelReserveWidth = scaledW + rightPad + 20;
     }
 
