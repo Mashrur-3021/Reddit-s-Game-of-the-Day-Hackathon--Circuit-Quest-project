@@ -10,8 +10,13 @@ import { Preloader } from './scenes/Preloader';
 //  https://docs.phaser.io/api-documentation/typedef/types-core#gameconfig
 const config: Phaser.Types.Core.GameConfig = {
   type: AUTO,
+  title: 'Circuit Quest',
   parent: 'game-container',
-  backgroundColor: '#028af8',
+  backgroundColor: '#0b1120',
+  render: {
+    antialias: true,
+    roundPixels: true,
+  },
   scale: {
     // Keep a fixed game resolution but automatically scale it to fit within the available
     // web-view / device while maintaining aspect ratio.
