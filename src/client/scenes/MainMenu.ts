@@ -18,6 +18,7 @@ export class MainMenu extends Scene {
   private dailyPuzzle: Puzzle | null = null;
   private dailyDateKey: string | null = null;
   private isCompleted: boolean = false;
+  private completionTimestamp: number = 0;
 
   constructor() {
     super('MainMenu');
@@ -70,6 +71,7 @@ export class MainMenu extends Scene {
     if (this.dailyPuzzle) {
       const completion = loadCompletion(this.dailyPuzzle);
       this.isCompleted = completion !== null;
+      this.completionTimestamp = completion?.completedAt ?? 0;
     }
   }
 
@@ -281,9 +283,9 @@ export class MainMenu extends Scene {
   private updateCountdown(): void {
     if (!this.countdownText) return;
 
-    const now = new Date();
-    const nextMidnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0));
-    const diffMs = nextMidnight.getTime() - now.getTime();
+    const now = Date.now();
+    const nextAvailable = this.completionTimestamp + 24 * 60 * 60 * 1000; // 24 hours from completion
+    const diffMs = nextAvailable - now;
 
     if (diffMs <= 0) {
       if (this.countdownEvent) {

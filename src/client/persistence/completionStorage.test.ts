@@ -29,11 +29,12 @@ void test('saves and restores a solved circuit by stable puzzle id', () => {
   const { puzzle, solution } = gateExample;
 
   assert.equal(saveCompletion(puzzle, solution, 3, storage), true);
-  assert.deepEqual(loadCompletion(puzzle, storage), {
-    puzzleId: puzzle.id,
-    circuit: solution,
-    moves: 3,
-  });
+  const loaded = loadCompletion(puzzle, storage);
+  assert.ok(loaded !== null);
+  assert.equal(loaded?.puzzleId, puzzle.id);
+  assert.deepEqual(loaded?.circuit, solution);
+  assert.equal(loaded?.moves, 3);
+  assert.ok(typeof loaded?.completedAt === 'number');
 });
 
 void test('rejects malformed, unsolved, and invalid completion records', () => {

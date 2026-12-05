@@ -8,6 +8,7 @@ export type GameOverSceneData = {
   moves?: number;
   isDaily?: boolean;
   dateKey?: string | null;
+  completedAt?: number;
 };
 
 export class GameOver extends Scene {
@@ -17,16 +18,19 @@ export class GameOver extends Scene {
   private countdownText: GameObjects.Text | null = null;
   private countdownEvent: Time.TimerEvent | null = null;
 
+  private completionTimestamp: number = 0;
+
   constructor() {
     super('GameOver');
   }
 
-  init(_data?: GameOverSceneData): void {
+  init(data?: GameOverSceneData): void {
     this.bgGraphics = null;
     this.uiRoot = null;
     this.resizeHandler = null;
     this.countdownText = null;
     this.countdownEvent = null;
+    this.completionTimestamp = data?.completedAt ?? Date.now();
   }
 
   create(): void {
@@ -157,9 +161,9 @@ export class GameOver extends Scene {
   private updateCountdown(): void {
     if (!this.countdownText) return;
 
-    const now = new Date();
-    const nextMidnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0, 0));
-    const diffMs = nextMidnight.getTime() - now.getTime();
+    const now = Date.now();
+    const nextAvailable = this.completionTimestamp + 24 * 60 * 60 * 1000; // 24 hours from completion
+    const diffMs = nextAvailable - now;
 
     if (diffMs <= 0) {
       if (this.countdownEvent) {

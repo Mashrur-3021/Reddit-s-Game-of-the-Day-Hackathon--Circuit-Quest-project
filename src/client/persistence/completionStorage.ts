@@ -11,6 +11,7 @@ export type CompletionRecord = {
   readonly puzzleId: string;
   readonly circuit: Circuit;
   readonly moves: number;
+  readonly completedAt: number; // Unix timestamp (ms) when puzzle was completed
 };
 
 export type CompletionStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
@@ -66,6 +67,7 @@ export function saveCompletion(
     puzzleId: puzzle.id,
     circuit,
     moves,
+    completedAt: Date.now(),
   };
   try {
     storage.setItem(
@@ -114,13 +116,16 @@ export function loadCompletion(
       return null;
     }
 
-    const objective = checkObjective(value.circuit, puzzle.objective);
+    const record = value as { puzzleId: string; circuit: Circuit; moves: number; completedAt?: number };
+
+    const objective = checkObjective(record.circuit, puzzle.objective);
     if (!objective.ok || !objective.satisfied) return null;
 
     return {
-      puzzleId: puzzle.id,
-      circuit: value.circuit,
-      moves: value.moves,
+      puzzleId: record.puzzleId,
+      circuit: record.circuit,
+      moves: record.moves,
+      completedAt: record.completedAt ?? Date.now(),
     };
   } catch {
     return null;

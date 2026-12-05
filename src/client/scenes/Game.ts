@@ -466,6 +466,7 @@ export class Game extends Scene {
           moves: this.displayedMoves,
           isDaily: this.isDaily,
           dateKey: this.dateKey,
+          completedAt: Date.now(),
         });
       });
     }
